@@ -21,9 +21,13 @@ class ChessBoardView @JvmOverloads constructor(
         color = ContextCompat.getColor(context, R.color.chess_dark)
     }
 
-    // Selection highlight
+    // Selection + target highlight
     private val selPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0x66FFD54F  // semi-transparent yellow
+        color = 0x66FFD54F // selected square
+        style = Paint.Style.FILL
+    }
+    private val targetPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0x6632CD32 // semi-transparent green for legal moves
         style = Paint.Style.FILL
     }
 
@@ -36,7 +40,7 @@ class ChessBoardView @JvmOverloads constructor(
     // Piece paints
     private val pieceTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         textAlign = Paint.Align.CENTER
-        color = Color.BLACK   // draw symbols in black for readability
+        color = Color.BLACK
     }
     private val pieceOutlinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = 0xFF000000.toInt()
@@ -45,7 +49,7 @@ class ChessBoardView @JvmOverloads constructor(
         textAlign = Paint.Align.CENTER
     }
     private val whitePieceFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.WHITE   // solid white fill disk behind white pieces
+        color = Color.WHITE
         style = Paint.Style.FILL
     }
     private val whitePieceBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -60,10 +64,10 @@ class ChessBoardView @JvmOverloads constructor(
     enum class PieceType { KING, QUEEN, ROOK, BISHOP, KNIGHT, PAWN }
     data class Piece(val type: PieceType, val white: Boolean)
 
-    // board[row][col], row 0 is TOP, row 7 is BOTTOM
     private val board: Array<Array<Piece?>> = Array(boardSize) { arrayOfNulls(boardSize) }
 
     private var selected: Pair<Int, Int>? = null
+    private var targets: List<Pair<Int, Int>> = emptyList() // legal moves for selected piece
 
     init {
         resetBoard()
@@ -92,6 +96,7 @@ class ChessBoardView @JvmOverloads constructor(
         board[7][4] = Piece(PieceType.KING, true)
 
         selected = null
+        targets = emptyList()
         invalidate()
     }
 
@@ -133,7 +138,14 @@ class ChessBoardView @JvmOverloads constructor(
             canvas.drawRect(l, t, l + cellSize, t + cellSize, selPaint)
         }
 
-        // Pieces
+        // Target highlights
+        for ((tr, tc) in targets) {
+            val l = tc * cellSize
+            val t = tr * cellSize
+            canvas.drawRect(l, t, l + cellSize, t + cellSize, targetPaint)
+        }
+
+        // Pieces (white with solid disc, black as symbol)
         val fm = pieceTextPaint.fontMetrics
         val textHeight = fm.descent - fm.ascent
         val textOffset = textHeight / 2 - fm.descent
@@ -147,15 +159,13 @@ class ChessBoardView @JvmOverloads constructor(
                 val cy = row * cellSize + cellSize / 2f + textOffset
 
                 if (p.white) {
-                    // Draw a white filled disc underneath to make it look solid
                     val ccx = col * cellSize + cellSize / 2f
                     val ccy = row * cellSize + cellSize / 2f
                     canvas.drawCircle(ccx, ccy, pieceRadius, whitePieceFillPaint)
                     canvas.drawCircle(ccx, ccy, pieceRadius, whitePieceBorderPaint)
                 }
 
-                // Draw symbol (black for readability)
-                canvas.drawText(symbol, cx, cy, pieceOutlinePaint) // subtle outline
+                canvas.drawText(symbol, cx, cy, pieceOutlinePaint)
                 canvas.drawText(symbol, cx, cy, pieceTextPaint)
             }
         }
@@ -172,32 +182,47 @@ class ChessBoardView @JvmOverloads constructor(
 
             if (selected == null) {
                 // Select only if a piece exists
-                if (board[row][col] != null) {
+                val p = board[row][col]
+                if (p != null) {
                     selected = row to col
+                    targets = when (p.type) {
+                        PieceType.PAWN -> MoveRules.generatePawnMoves(board, row, col, p)
+                        else -> emptyList() // other pieces: no moves yet
+                    }
                     invalidate()
                     performClick()
                 }
             } else {
                 val (sr, sc) = selected!!
-                // Tap same square -> deselect
-                if (sr == row && sc == col) {
+
+                // If tapped a target square -> move
+                if (targets.any { it.first == row && it.second == col }) {
+                    val moving = board[sr][sc]
+                    board[row][col] = moving
+                    board[sr][sc] = null
                     selected = null
+                    targets = emptyList()
                     invalidate()
                     performClick()
                     return true
                 }
 
-                // ---- BASIC RULE: move ONLY to empty squares (no captures) ----
-                if (board[row][col] == null) {
-                    val moving = board[sr][sc]
-                    board[row][col] = moving
-                    board[sr][sc] = null
+                // If tapped another own square with a piece -> change selection
+                val p = board[row][col]
+                if (p != null) {
+                    selected = row to col
+                    targets = when (p.type) {
+                        PieceType.PAWN -> MoveRules.generatePawnMoves(board, row, col, p)
+                        else -> emptyList()
+                    }
+                    invalidate()
+                    performClick()
+                    return true
                 }
-                // else: destination occupied -> ignore move
 
-                selected = null
+                // Else: keep selection (tap on invalid empty square)
                 invalidate()
-                performClick()
+                return true
             }
             return true
         }
